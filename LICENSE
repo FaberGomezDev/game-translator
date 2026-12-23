@@ -1,0 +1,57 @@
+LICENCIA DE USO DE GAME TRANSLATOR
+Copyright (c) 2026 Faber Gomez. Todos los derechos reservados.
+
+"El Software" es Game Translator: su código fuente, el programa compilado,
+el icono, las imágenes y la documentación.
+
+1. Se permite, gratis:
+   a) descargar, instalar y usar el Software sin modificar, también mientras
+      se transmiten o graban partidas, con o sin ingresos;
+   b) leer el código fuente y compilarlo sin cambios para uso propio;
+   c) compartir el enlace al repositorio oficial y publicar capturas, videos
+      o reseñas del Software.
+
+2. No se permite, sin autorización previa y por escrito del autor:
+   a) modificar el Software ni crear obras derivadas de él;
+   b) volver a publicar o distribuir el Software o partes de su código, con
+      o sin cambios, en otro repositorio, página o tienda;
+   c) venderlo, alquilarlo o incluirlo en otro producto;
+   d) presentarlo como propio, cambiarle el nombre o quitar los avisos de
+      autoría.
+
+   La autorización se pide en la sección "Issues" del repositorio oficial.
+   Solo vale para lo que el autor apruebe por escrito en cada caso.
+
+   Los cambios autorizados se proponen al repositorio oficial mediante un
+   "pull request" y el autor decide si los incorpora. La autorización no
+   permite publicar una versión aparte, salvo que lo diga expresamente.
+   Quien propone un cambio conserva su autoría y permite al autor, gratis y
+   de forma permanente, usarlo, modificarlo y distribuirlo con el Software,
+   también bajo otra licencia.
+
+3. Esta licencia no limita los derechos que la ley no permite excluir ni los
+   que los Términos de Servicio de GitHub dan a sus usuarios para ver y
+   bifurcar (fork) repositorios públicos dentro de GitHub.
+
+4. Los componentes de terceros conservan sus propias licencias.
+
+5. El permiso termina si se incumplen estas condiciones.
+
+6. EL SOFTWARE SE ENTREGA "TAL CUAL", SIN GARANTÍAS DE NINGÚN TIPO. EN LA
+   MEDIDA QUE PERMITA LA LEY, EL AUTOR NO RESPONDE POR DAÑOS DERIVADOS DE SU
+   USO.
+
+------------------------------------------------------------------------------
+ENGLISH SUMMARY (the Spanish text above prevails)
+
+Copyright (c) 2026 Faber Gomez. All rights reserved.
+You may download and use the unmodified Software for free, including while
+streaming, and read and compile its source unchanged for your own use. Without
+prior written permission you may not modify it, create derivative works,
+republish or redistribute it or its code, sell it, rebrand it, or present it
+as your own. Approved changes must be proposed to the official repository
+through a pull request; contributors keep their authorship and grant the author
+a free, perpetual right to use, modify and distribute them with the Software,
+under any license. Rights granted by GitHub's Terms of Service and by applicable law
+are unaffected. Third-party components keep their own licenses. Provided
+"as is", without warranty of any kind.

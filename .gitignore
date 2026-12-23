@@ -1,0 +1,5 @@
+/target
+*.exe
+*.dpapi
+config.json
+*.log
