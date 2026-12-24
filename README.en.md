@@ -27,7 +27,7 @@ Game Translator reads the text on your screen with Windows OCR, translates it wi
 
 ## Getting started
 
-1. **Get a free key.** Choose the free API option at [deepl.com/pro-api](https://www.deepl.com/pro-api#api-pricing), then copy your key from [API Keys](https://www.deepl.com/your-account/keys). DeepL sets the free allowance and may change it. Keep the key private.
+1. **Get a free key.** Choose the free API option at [deepl.com/pro-api](https://www.deepl.com/pro-api#api-pricing), then copy your key from [API Keys](https://www.deepl.com/your-account/keys). DeepL's free plan includes an amount of text at no cost; see the plans page for the current allowance. Keep the key private.
 2. **Download** the `.exe` from [Releases](../../releases/latest) and open it. It is not code-signed, so Windows may show a warning.
 3. **Add the key** in *Idioma y DeepL* and press *Guardar clave*.
 4. **Check the game language** in the same page. If its reader is missing, press *Instalar lector* and accept the Windows prompt. The app shows the current step, elapsed time and the percentage reported by Windows.

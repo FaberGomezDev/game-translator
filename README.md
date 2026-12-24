@@ -42,7 +42,7 @@ De fábrica traduce **de inglés a español**. Con **Invertir idiomas** pasas de
 | **Sistema** | Windows 10 (versión 2004 o posterior) u 11, de 64 bits |
 | **Juego** | En **ventana** o **ventana sin bordes**. La pantalla completa exclusiva tapa las traducciones |
 | **Internet** | Para traducir con DeepL |
-| **Clave de DeepL** | Gratis. Se explica en el paso 1 |
+| **Clave de DeepL** | Con el plan gratuito de DeepL. Se explica en el paso 1 |
 | **Lector de texto (OCR)** | Viene con Windows para tu idioma. Si falta el del juego, se instala desde el programa |
 
 ## Empezar paso a paso
@@ -51,12 +51,17 @@ De fábrica traduce **de inglés a español**. Con **Invertir idiomas** pasas de
 
 La traducción la hace [DeepL](https://www.deepl.com), y cada persona usa su propia clave.
 
+> [!TIP]
+> **DeepL tiene un plan gratuito que puedes aprovechar para jugar.** Incluye una cantidad de texto sin costo, y Game Translator la cuida: no vuelve a pedir lo que ya tradujo en la sesión. En **Idioma y DeepL** ves cuánto llevas usado.
+
 1. Entra en [deepl.com/pro-api](https://www.deepl.com/pro-api#api-pricing) y elige la opción **gratis de la API**. DeepL indica que no pide tarjeta.
 2. Crea la cuenta. Si ya usas el traductor de DeepL, es posible que debas crear otra para la API.
 3. Abre [**API Keys**](https://www.deepl.com/your-account/keys) en tu cuenta y copia la clave.
 
+En su [página de planes](https://www.deepl.com/pro-api#api-pricing) puedes ver cuánto texto gratis incluye hoy.
+
 > [!IMPORTANT]
-> La clave es personal: no la compartas ni la muestres en capturas o directos. La cantidad de texto gratis la decide DeepL y puede cambiar. Consúltala en su [página de planes](https://www.deepl.com/pro-api#api-pricing).
+> Tu clave es personal: no la compartas ni la muestres en capturas o directos.
 
 ### 2. Descarga el programa
 
