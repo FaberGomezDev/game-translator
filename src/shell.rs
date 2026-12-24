@@ -7,6 +7,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
+    Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK},
     System::{Registry::*, Threading::*},
     UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
@@ -148,8 +149,24 @@ unsafe extern "system" fn callback(
     state.ctx.request_repaint();
     0
 }
+/// Esconde o muestra la ventana sin dormirla. Una ventana oculta con SW_HIDE deja de recibir
+/// avisos de dibujo, y con ellos se detendrían los atajos y las traducciones: aquí sigue
+/// activa para Windows, pero no se ve ni ocupa sitio en la barra de tareas.
+unsafe fn cloak(h: HWND, yes: bool) {
+    let value = yes as BOOL;
+    let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+    if yes == (style & WS_EX_TOOLWINDOW != 0) {
+        return;
+    }
+    ShowWindow(h, SW_HIDE);
+    let style = if yes { style | WS_EX_TOOLWINDOW } else { style & !WS_EX_TOOLWINDOW };
+    SetWindowLongPtrW(h, GWL_EXSTYLE, style as isize);
+    DwmSetWindowAttribute(h, DWMWA_CLOAK as u32, (&value as *const BOOL).cast(), 4);
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+}
 pub fn restore(h: HWND) {
     unsafe {
+        cloak(h, false);
         ShowWindow(h, SW_RESTORE);
         SetForegroundWindow(h);
     }
@@ -240,7 +257,7 @@ impl Shell {
     }
     pub fn hide(&self) {
         unsafe {
-            ShowWindow(self.hwnd, SW_HIDE);
+            cloak(self.hwnd, true);
         }
     }
 }

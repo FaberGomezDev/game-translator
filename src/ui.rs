@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Frame as Card, *};
+use egui::{Align, Frame as Card, *};
 const BG: Color32 = Color32::from_rgb(16, 19, 25);
 const PANEL: Color32 = Color32::from_rgb(25, 30, 39);
 const EDGE: Color32 = Color32::from_rgb(51, 59, 73);
@@ -204,9 +204,56 @@ fn nav(ui: &mut Ui, page: &mut usize) {
         res.on_hover_cursor(CursorIcon::PointingHand);
     }
     ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-        muted(ui, "Windows   /   v0.12.0");
+        muted(ui, concat!("Windows   /   v", env!("CARGO_PKG_VERSION")));
     });
 }
+/// Interruptor entre dejar la traducción debajo o tapando el texto original.
+fn place_switch(ui: &mut Ui, z: &mut Zone, full: bool) {
+    ui.columns(2, |cols| {
+        for (ui, (place, name, note)) in cols.iter_mut().zip([
+            (Placement::Below, "Debajo del original", "Ves los dos textos"),
+            (Placement::Over, "Tapando el original", "Solo ves la traducción"),
+        ]) {
+            let active = z.placement == place;
+            let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 104.), Sense::click());
+            if res.clicked() && !active {
+                z.placement = place;
+                z.offset = if full { [0, 0] } else { place.default_offset() };
+            }
+            res.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, active, name));
+            let stroke = if active {
+                GOLD
+            } else if res.hovered() || res.has_focus() {
+                MUTED
+            } else {
+                EDGE
+            };
+            let p = ui.painter();
+            let fill = if active { Color32::from_rgb(39, 37, 31) } else { PANEL };
+            p.rect(r, 10., fill, Stroke::new(if active { 1.5_f32 } else { 1.0_f32 }, stroke));
+            let c = r.min + vec2(20., 20.);
+            p.circle_stroke(c, 7., Stroke::new(1.5_f32, stroke));
+            if active {
+                p.circle_filled(c, 3.8, GOLD);
+            }
+            let text = |at: Pos2, s: &str, size: f32, color| {
+                p.text(at, Align2::LEFT_CENTER, s, FontId::proportional(size), color)
+            };
+            text(c + vec2(16., 0.), name, 16., TEXT);
+            text(pos2(c.x - 7., r.max.y - 14.), note, 13., MUTED);
+            let demo = Rect::from_min_max(r.min + vec2(13., 37.), r.max - vec2(13., 27.));
+            p.rect_filled(demo, 6., BG);
+            let at = pos2(demo.min.x + 12., demo.center().y);
+            if place == Placement::Below {
+                text(at - vec2(0., 8.), "Find the captain", 13., TEXT);
+                text(at + vec2(0., 8.), "Busca al capitán", 12., GOLD);
+            } else {
+                text(at, "Busca al capitán", 13., GOLD);
+            }
+        }
+    });
+}
+
 fn mode_card(ui: &mut Ui, mode: Mode, current: &mut Mode) {
     let active = *current == mode;
     let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 143.), Sense::click());
@@ -516,6 +563,11 @@ impl App {
             });
             if p.window.is_none() && full{muted(ui,"DeepL recibirá el texto visible del monitor. Elige la ventana del juego para limitar la lectura.");}
         });
+        if full {
+            section(ui, "DÓNDE QUIERES LA TRADUCCIÓN");
+            place_switch(ui, &mut self.cfg.profile_mut().full, true);
+            ui.add_space(4.);
+        }
         ui.horizontal_wrapped(|ui| {
             self.direction(ui, idle);
             if ui
@@ -711,26 +763,25 @@ impl App {
                     });});
                 }
                 ui.horizontal_wrapped(|ui|{
-                    if full{title(ui,"Subtítulos adaptativos");}
-                    else{
-                        ComboBox::from_id_salt("placement").selected_text(z.placement.label()).show_ui(ui,|ui|{
-                            for opt in Placement::ALL{if ui.selectable_value(&mut z.placement,opt,opt.label()).changed(){z.offset=opt.default_offset();}}
-                        });
-                    }
+                    ComboBox::from_id_salt("placement").width(250.).selected_text(z.placement.label()).show_ui(ui,|ui|{
+                        let options:&[Placement]=if full{&[Placement::Below,Placement::Above,Placement::Over]}else{&Placement::ALL};
+                        for &opt in options{if ui.selectable_value(&mut z.placement,opt,opt.label()).changed(){z.offset=if full{[0,0]}else{opt.default_offset()};}}
+                    });
                     if ui.button("Mover en pantalla").clicked(){edit=Some(Edit::Move(id));}
                 });
-                if full{muted(ui,"La letra se reduce según el espacio. Si no cabe debajo, se cubre el original sin invadir la línea siguiente.");}
+                if full{muted(ui,"La letra se reduce según el espacio. Si eliges Debajo o Arriba, el original nunca se tapa.");}
                 ui.horizontal_wrapped(|ui|{
-                    ui.add(Slider::new(&mut z.size,8..=60).suffix(" px").text(if full{"Máximo"}else{"Tamaño"}));
+                    ui.add(Slider::new(&mut z.size,8..=60).suffix(" px").text(if full && z.fit{"Máximo"}else{"Tamaño"}));
                     ui.color_edit_button_srgb(&mut z.color);ui.label("Color");
+                    if ui.button("Más estilos").on_hover_text("Negrita, cursiva, contorno, sombra y fondo").clicked(){self.zone=id;self.page=2;}
                 });
                 ui.horizontal_wrapped(|ui|{
                     for (i,axis) in ["Horizontal","Vertical"].iter().enumerate(){
                         ui.label(*axis);ui.add(DragValue::new(&mut z.offset[i]).range(-32000..=32000).suffix(" px"));
                     }
                     if ui.button("Restaurar").clicked(){
-                        let default=if full{Zone::full_screen()}else{match z.name.as_str(){"Narración"=>Zone::narration(),"Decisiones"=>Zone::decisions(),"Misiones"=>Zone::missions(),_=>Zone::default()}};
-                        z.placement=default.placement;z.size=default.size;z.offset=default.offset;z.color=default.color;
+                        let default=z.factory();
+                        z.placement=default.placement;z.size=default.size;z.offset=default.offset;z.color=default.color;z.look=default.look;z.fit=default.fit;
                         if idle{z.filter=default.filter;z.interval_ms=default.interval_ms;z.wait_stable=default.wait_stable;z.clean=default.clean;z.merge=default.merge;}
                     }
                 });
@@ -757,64 +808,146 @@ impl App {
             self.select(edit, ui.ctx());
         }
     }
+    /// Vista previa con el mismo dibujo que se usa sobre el juego.
+    fn sample(&mut self, ui: &mut Ui, z: &Zone) {
+        let ppp = ui.ctx().pixels_per_point();
+        let width = (ui.available_width() * ppp) as i32;
+        let size = (z.size * self.cfg.scale / 100).max(8);
+        let key = (z.clone(), size, width);
+        if self.sample.as_ref().is_none_or(|s| s.0 != key) {
+            let Ok((w, h, px)) = overlay::sample("Busca al capitán en el puerto", z, size, width) else {
+                return;
+            };
+            let pixels = px.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| Color32::from_rgba_premultiplied(r, g, b, a)).collect();
+            let image = ColorImage { size: [w as usize, h as usize], pixels };
+            self.sample = Some((key, ui.ctx().load_texture("sample", image, TextureOptions::NEAREST)));
+        }
+        let Some((_, texture)) = &self.sample else { return };
+        let original = |ui: &mut Ui| ui.label(RichText::new("Find the captain at the harbor").size(17.).color(TEXT));
+        let covers = z.placement == Placement::Over;
+        if !covers && z.placement != Placement::Above {
+            original(ui);
+        }
+        ui.image((texture.id(), texture.size_vec2() / ppp));
+        if z.placement == Placement::Above {
+            original(ui);
+        }
+    }
     fn appearance(&mut self, ui: &mut Ui) {
-        let c = &mut self.cfg;
-        let p = c.profile();
-        let z = if p.mode == Mode::Full {
-            &p.full
-        } else {
-            p.zones
-                .iter()
-                .find(|z| z.id == self.zone)
-                .or(p.zones.first())
-                .unwrap_or(&p.full)
-        };
-        let size = z.size;
-        let [r, g, b] = z.color;
-        let name = z.name.clone();
-        let frame = panel().fill(Color32::from_rgb(33, 43, 58));
-        frame.show(ui, |ui| {
+        let p = self.cfg.profile();
+        let full = p.mode == Mode::Full;
+        let mut names: Vec<(u32, String)> = vec![];
+        if full {
+            names.push((FULL_ID, p.full.name.clone()));
+        }
+        if !full || p.zone_styles {
+            names.extend(p.zones.iter().map(|z| (z.id, z.name.clone())));
+        }
+        if !names.iter().any(|n| n.0 == self.zone) {
+            self.zone = names.first().map_or(FULL_ID, |n| n.0);
+        }
+        muted(ui, "Elige una zona. Cada una guarda su propio tamaño, color y estilo.");
+        ui.horizontal_wrapped(|ui| {
+            for (id, name) in names {
+                ui.selectable_value(&mut self.zone, id, name);
+            }
+        });
+        let id = self.zone;
+        let Some(mut z) = self.cfg.profile_mut().zone_mut(id).cloned() else { return };
+        panel().fill(Color32::from_rgb(33, 43, 58)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            section(ui, &format!("VISTA PREVIA    /    {}", name.to_uppercase()));
-            ui.add_space(12.);
+            section(ui, "VISTA PREVIA");
+            ui.add_space(4.);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Find the captain at the harbor").size(19.));
-                let sz = (size * c.scale / 100).max(8) as f32;
-                let galley = ui.painter().layout(
-                    "Busca al capitán en el puerto".into(),
-                    FontId::proportional(sz),
-                    Color32::from_rgb(r, g, b),
-                    ui.available_width() - 10.,
-                );
-                let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-                let paint = ui.painter();
-                paint.rect_filled(
-                    rect.expand(3.),
-                    3.,
-                    Color32::from_black_alpha((c.backdrop * 255 / 100) as u8),
-                );
-                let d = c.outline as f32;
-                if d > 0. {
-                    for v in [vec2(d, 0.), vec2(-d, 0.), vec2(0., d), vec2(0., -d)] {
-                        paint.galley_with_override_text_color(
-                            rect.min + v,
-                            galley.clone(),
-                            Color32::BLACK,
-                        );
-                    }
-                }
-                paint.galley(rect.min, galley, TEXT);
+                ui.spacing_mut().item_spacing.y = 2.;
+                self.sample(ui, &z);
             });
-            ui.add_space(17.);
+            ui.add_space(6.);
         });
-        panel().show(ui,|ui|{
+        section(ui, "DÓNDE QUIERES LA TRADUCCIÓN");
+        place_switch(ui, &mut z, id == FULL_ID);
+        if !matches!(z.placement, Placement::Below | Placement::Over) {
+            muted(ui, format!("Ahora: {}.", z.placement.label().to_lowercase()));
+        }
+        ui.add_space(4.);
+        let mut all = false;
+        let mut moving = false;
+        panel().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(Slider::new(&mut c.scale,50..=200).suffix(" %").text("Tamaño general"));
-            ui.add(Slider::new(&mut c.outline,0..=3).suffix(" px").text("Contorno"));
-            ui.add(Slider::new(&mut c.backdrop,0..=100).suffix(" %").text("Opacidad del fondo"));
-            muted(ui,"Los cambios se ven al instante. En pantalla completa, la letra respeta el espacio disponible.");
-            if ui.button("Ajustar color, tamaño y posición por zona").clicked(){self.page=1;}
+            let look = &mut z.look;
+            section(ui, "LETRA");
+            ui.horizontal_wrapped(|ui| {
+                ui.add(Slider::new(&mut z.size, SIZE.0..=SIZE.1).suffix(" px").text("Tamaño"));
+                ui.color_edit_button_srgb(&mut z.color);
+                ui.label("Color");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ComboBox::from_id_salt("weight").width(140.).selected_text(look.weight.label()).show_ui(ui, |ui| {
+                    for w in Weight::ALL {
+                        ui.selectable_value(&mut look.weight, w, w.label());
+                    }
+                });
+                ui.checkbox(&mut look.italic, "Cursiva");
+                ComboBox::from_id_salt("align").width(160.).selected_text(look.align.label()).show_ui(ui, |ui| {
+                    for a in config::Align::ALL {
+                        ui.selectable_value(&mut look.align, a, a.label());
+                    }
+                });
+                ui.label("Alineación");
+            });
+            section(ui, "PARA QUE SE LEA MEJOR");
+            Grid::new("look").num_columns(2).spacing(vec2(18., 9.)).show(ui, |ui| {
+                ui.add(Slider::new(&mut look.outline, 0..=Look::OUTLINE).suffix(" px").text("Contorno"));
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgb(&mut look.outline_color);
+                    ui.label("Color del contorno");
+                });
+                ui.end_row();
+                ui.add(Slider::new(&mut look.backdrop, 0..=100).suffix(" %").text("Fondo"));
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgb(&mut look.backdrop_color);
+                    ui.label("Color del fondo");
+                });
+                ui.end_row();
+                ui.add(Slider::new(&mut look.shadow, 0..=Look::SHADOW).suffix(" px").text("Sombra"));
+                ui.end_row();
+            });
+            ui.horizontal_wrapped(|ui| {
+                moving = ui.button("Mover en pantalla").clicked();
+                all = ui.button("Usar este estilo en todas").on_hover_text("Copia el color y el estilo. Cada zona conserva su tamaño y posición.").clicked();
+                if ui.button("Restaurar").clicked() {
+                    let f = z.factory();
+                    (z.size, z.color, z.look) = (f.size, f.color, f.look);
+                }
+            });
         });
+        let (color, look) = (z.color, z.look);
+        let p = self.cfg.profile_mut();
+        if let Some(slot) = p.zone_mut(id) {
+            *slot = z;
+        }
+        if all {
+            for z in p.zones.iter_mut().chain(Some(&mut p.full)) {
+                (z.color, z.look) = (color, look);
+            }
+        }
+        panel().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            section(ui, "EN TODAS LAS ZONAS");
+            ui.add(Slider::new(&mut self.cfg.scale, 50..=200).suffix(" %").text("Tamaño general"));
+            if full {
+                let p = self.cfg.profile_mut();
+                ui.checkbox(&mut p.full.fit, "Ajustar la letra al tamaño del texto del juego")
+                    .on_hover_text("Desactívalo para usar letras más grandes. Si no caben, se reducen para no tapar otro texto.");
+                ui.checkbox(&mut p.zone_styles, "Usar el estilo de mis zonas en su parte de la pantalla");
+                if p.zone_styles && !p.zones.iter().any(|z| z.region(p.windowed()).is_some()) {
+                    muted(ui, "Aún no hay zonas marcadas. Márcalas en el modo Por zonas y vuelve a Toda la pantalla.");
+                }
+            }
+        });
+        if moving {
+            self.select(Edit::Move(id), ui.ctx());
+        }
     }
     /// «Inglés → Español» con el botón para invertirlos.
     fn direction(&mut self, ui: &mut Ui, idle: bool) {
@@ -846,19 +979,45 @@ impl App {
             ui.set_width(ui.available_width());
             section(ui, "LECTOR DE TEXTO DE WINDOWS (OCR)");
             let name = ocr::name(&tag, &self.languages);
-            if let Some((job, since, install)) = &self.ocr_job {
+            if let Some(job) = &self.ocr_job {
+                let name = ocr::name(&job.tag, &self.languages);
+                let (stage, percent, quiet) = job.progress.get();
+                let clock = |s: u64| format!("{}:{:02}", s / 60, s % 60);
+                let time = clock(job.since.elapsed().as_secs());
+                let (step, text) = match stage {
+                    _ if !job.install => (0, format!("Comprobando {name}…")),
+                    ocr::Stage::Permission => (1, "Esperando tu permiso de Windows…".into()),
+                    ocr::Stage::Installing => (2, format!("Descargando e instalando {name}…")),
+                    ocr::Stage::Verifying => (3, format!("Comprobando que {name} se lee bien…")),
+                };
                 ui.horizontal_wrapped(|ui| {
                     ui.spinner();
-                    let name = ocr::name(job, &self.languages);
-                    let s = since.elapsed().as_secs();
-                    ui.label(if *install {
-                        format!("Instalando {name}…   {}:{:02}", s / 60, s % 60)
-                    } else {
-                        format!("Comprobando {name}…")
-                    });
+                    ui.label(text);
                 });
-                if *install {
-                    muted(ui, "Acepta el permiso de Windows. La descarga puede tardar varios minutos.");
+                if step > 0 {
+                    match (stage, percent) {
+                        (ocr::Stage::Installing, Some(p)) => {
+                            ui.add(ProgressBar::new(p as f32 / 100.).fill(GOLD).desired_height(10.));
+                            muted(ui, &format!("Paso 2 de 3   ·   {p} %   ·   {time}"));
+                        }
+                        _ => muted(ui, &format!("Paso {step} de 3   ·   {time}")),
+                    }
+                }
+                match stage {
+                    ocr::Stage::Permission if job.install => muted(ui, "Acepta la ventana de Windows. Si no la ves, búscala en la barra de tareas."),
+                    ocr::Stage::Installing if quiet.as_secs() >= 180 => {
+                        ui.colored_label(GOLD, format!("Sin novedades de Windows desde hace {}. Puede seguir trabajando; revisa tu internet.", clock(quiet.as_secs())));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Dejar de esperar").clicked() {
+                                job.progress.stop();
+                            }
+                            if ui.button("Abrir ajustes de Windows").clicked() {
+                                ocr::open_settings();
+                            }
+                        });
+                    }
+                    ocr::Stage::Installing => muted(ui, "Puede tardar varios minutos. Puedes seguir usando el equipo."),
+                    _ => {}
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                 return;
@@ -1094,6 +1253,9 @@ impl App {
                 }
             }
             ui.checkbox(&mut c.always_on_top, "Mantener este panel siempre visible");
+            let windowed = c.profile().windowed();
+            ui.add_enabled(windowed, Checkbox::new(&mut c.capturable, "Mostrar la traducción en capturas y videos"))
+                .on_disabled_hover_text("Elige la ventana del juego en Inicio. Con Pantalla principal, el programa se leería a sí mismo.");
             ui.add_enabled(
                 idle,
                 Checkbox::new(

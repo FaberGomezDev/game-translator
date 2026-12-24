@@ -310,6 +310,23 @@ fn around(px: &[u8], w: i32, h: i32, r: Region) -> [u8; 3] {
     sum.map(|s| (s / n.max(1)) as u8)
 }
 
+/// Windows a veces cree que la imagen está inclinada (hierba, tejados, cuerdas) y da las
+/// posiciones sobre una copia girada desde el centro. Las devuelve a la imagen real.
+fn straighten(r: Region, degrees: f64, w: i32, h: i32) -> Region {
+    if degrees.abs() < 0.01 {
+        return r;
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (cx, cy) = (w as f64 / 2., h as f64 / 2.);
+    let x = r.x as f64 + r.w as f64 / 2. - cx;
+    let y = r.y as f64 + r.h as f64 / 2. - cy;
+    Region {
+        x: (cx + x * cos - y * sin - r.w as f64 / 2.).round() as i32,
+        y: (cy + x * sin + y * cos - r.h as f64 / 2.).round() as i32,
+        ..r
+    }
+}
+
 pub struct Input<'a> {
     /// Imagen tal como se ve.
     pub raw: &'a [u8],
@@ -339,6 +356,8 @@ pub fn read(
         at.h,
     )?;
     let result = engine.RecognizeAsync(&bitmap)?.get()?;
+    // Sin ángulo detectado, Windows devuelve una referencia vacía.
+    let angle = result.TextAngle().and_then(|a| a.Value()).unwrap_or(0.);
     let mut lines = Vec::new();
     for line in result.Lines()? {
         let mut groups = vec![Vec::new()];
@@ -352,6 +371,7 @@ pub fn read(
                 w: b.Width.ceil() as i32,
                 h: b.Height.ceil() as i32,
             };
+            let r = straighten(r, angle, at.w, at.h);
             let t = word.Text()?.to_string();
             if crate::hud::skip_word(&t, px, at.w, at.h, r) {
                 obstacles.push(r.shift(at.x, at.y));
@@ -511,6 +531,19 @@ pub fn stationary_text(px: &[u8], prev: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Caso real: hierba al sol. Windows midió -4,6° y desplazó la línea 50 píxeles.
+    #[test]
+    fn tilted_readings_return_to_their_place() {
+        let real = Region { x: 1324, y: 740, w: 292, h: 24 };
+        for angle in [-27.2_f64, -7., -4.6, 0., 3.5] {
+            // Como la da Windows: girada al revés desde el centro de la imagen.
+            let seen = straighten(real, -angle, 1920, 1080);
+            assert_eq!(seen != real, angle != 0.);
+            let back = straighten(seen, angle, 1920, 1080);
+            assert!((back.x - real.x).abs() <= 1 && (back.y - real.y).abs() <= 1, "{angle}: {back:?}");
+            assert_eq!((back.w, back.h), (real.w, real.h));
+        }
+    }
     #[test]
     fn noise_rules() {
         let ig = parse_ignored("Press F\n\n  Buy now! ");

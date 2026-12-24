@@ -24,6 +24,7 @@ fn app(ctx: &Context) -> App {
         languages: ["en-US", "es-ES"].map(|t| (t.to_string(), t.to_string())).to_vec(),
         ocr_job: None,
         ocr_note: String::new(),
+        sample: None,
         key: "simulada".into(),
         draft: "simulada".into(),
         notice: String::new(),
@@ -66,13 +67,30 @@ fn all_pages_without_window() {
 fn export_preview() {
     use eframe::icon_data::IconDataExt;
     let dir = std::env::var("GT_PREVIEW_DIR").unwrap();
-    for page in 0..11 {
+    for page in 0..14 {
         let ctx = Context::default();
         ui::theme(&ctx);
         let mut app = app(&ctx);
-        app.page = [0, 1, 2, 3, 4, 5, 6, 0, 1, 3, 0][page];
-        if page >= 9 {
+        app.page = [0, 1, 2, 3, 4, 5, 6, 0, 1, 3, 0, 3, 2, 2][page];
+        if page >= 12 {
+            app.zone = 3;
+            let p = app.cfg.profile_mut();
+            let z = &mut p.zones[2];
+            (z.size, z.color) = (24, [255, 214, 92]);
+            (z.look.weight, z.look.shadow, z.look.outline) = (Weight::Black, 3, 2);
+            if page == 13 {
+                (p.mode, p.zone_styles) = (Mode::Full, true);
+                (p.zones[2].look.backdrop, p.zones[2].look.backdrop_color) = (80, [70, 20, 90]);
+            }
+        } else if page >= 9 {
             app.cfg.profile_mut().source_lang = "fr-FR".into();
+            if page == 11 {
+                let progress = Arc::new(ocr::Progress::new());
+                progress.stage(ocr::Stage::Installing);
+                progress.percent(46);
+                let since = Instant::now() - std::time::Duration::from_secs(72);
+                app.ocr_job = Some(OcrJob { tag: "fr-FR".into(), since, install: true, progress });
+            }
         } else if page >= 7 {
             app.cfg.profile_mut().mode = Mode::Full;
         }
@@ -85,16 +103,24 @@ fn export_preview() {
             |c| app.view(c),
         );
         let mut pixels = vec![0; w * h * 4];
-        let tex = &output.textures_delta.set[0].1.image;
-        let [tw, th] = tex.size();
-        let texture = match tex {
-            ImageData::Font(f) => f.srgba_pixels(None).collect::<Vec<_>>(),
-            ImageData::Color(c) => c.pixels.clone(),
-        };
+        let textures: std::collections::HashMap<_, _> = output
+            .textures_delta
+            .set
+            .iter()
+            .map(|(id, delta)| {
+                let px = match &delta.image {
+                    ImageData::Font(f) => f.srgba_pixels(None).collect::<Vec<_>>(),
+                    ImageData::Color(c) => c.pixels.clone(),
+                };
+                (*id, (delta.image.size(), px))
+            })
+            .collect();
         for primitive in ctx.tessellate(output.shapes, 1.) {
             let epaint::Primitive::Mesh(m) = primitive.primitive else {
                 continue;
             };
+            let ([tw, th], texture) = &textures[&m.texture_id];
+            let (tw, th) = (*tw, *th);
             for idx in m.indices.as_chunks::<3>().0 {
                 let [a, b, c] = [0, 1, 2].map(|i| m.vertices[idx[i] as usize]);
                 let rect = Rect::from_two_pos(a.pos, b.pos)
@@ -115,14 +141,14 @@ fn export_preview() {
                             continue;
                         }
                         let uv = a.uv.to_vec2() * u + b.uv.to_vec2() * v + c.uv.to_vec2() * t;
-                        let mask = texture[((uv.y * th as f32) as usize).min(th - 1) * tw
+                        let texel = texture[((uv.y * th as f32) as usize).min(th - 1) * tw
                             + ((uv.x * tw as f32) as usize).min(tw - 1)]
-                        .a() as f32
-                            / 255.;
+                        .to_array();
                         let p = (y * w + x) * 4;
                         let color = |i: usize| {
                             (u * a.color[i] as f32 + v * b.color[i] as f32 + t * c.color[i] as f32)
-                                * mask
+                                * texel[i] as f32
+                                / 255.
                         };
                         for k in 0..4 {
                             pixels[p + k] =

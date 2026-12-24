@@ -845,7 +845,7 @@ mod tests {
         use crate::layout::{arrange_stable, Measure};
         struct Font;
         impl Measure for Font {
-            fn measure(&mut self, _: &str, n: i32, _: i32) -> (i32, i32) {
+            fn measure(&mut self, _: &str, n: i32, _: i32, _: &Look) -> (i32, i32) {
                 (90, n)
             }
         }
@@ -996,7 +996,7 @@ mod integration {
         let mut f = Fonts::new();
         unsafe {
             let dc = d.dc();
-            let old = SelectObject(dc, f.get(26));
+            let old = SelectObject(dc, f.get(26, &Look::default()));
             SetTextColor(dc, 0xffffff);
             SetBkMode(dc, TRANSPARENT as i32);
             for (x, y, s) in [

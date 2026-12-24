@@ -51,6 +51,7 @@ fn sample(z: &Zone, b: Region, windowed: bool) -> (i32, i32) {
         Placement::BottomCenter => (b.w / 2 - 100, b.h - 24 - z.size),
         Placement::LeftList => (24, b.h / 3),
         Placement::RightList => (b.w - 240, b.h / 3),
+        Placement::Above => r.map(|v| (v.x, v.y - z.size - 2)).unwrap_or((b.w / 3, b.h / 2)),
         Placement::Over => r.map(|v| (v.x, v.y)).unwrap_or((b.w / 3, b.h / 2)),
         _ => r
             .map(|v| (v.x, v.y + z.size + 2))
@@ -172,7 +173,7 @@ pub fn select(mut profile: Profile, b: Region, edit: Edit, scale: i32) -> Res<Op
             if last != Some((x, y, down)) {
                 last = Some((x, y, down));
                 PatBlt(dc, 0, 0, b.w, b.h, BLACKNESS);
-                let normal = fonts.get(18);
+                let normal = fonts.get(18, &Look::default());
                 let old = SelectObject(dc, normal);
                 SetBkMode(dc, TRANSPARENT as i32);
                 let brush = CreateSolidBrush(0x6edaff);
@@ -201,7 +202,7 @@ pub fn select(mut profile: Profile, b: Region, edit: Edit, scale: i32) -> Res<Op
                 let help = if let Edit::Move(id) = edit {
                     let z = profile.zone_mut(id).unwrap();
                     let (tx, ty) = sample(z, b, windowed);
-                    SelectObject(dc, fonts.get((scale * z.size / 100).max(8)));
+                    SelectObject(dc, fonts.get((scale * z.size / 100).max(8), &z.look));
                     let [r, g, bl] = z.color;
                     draw(
                         dc,

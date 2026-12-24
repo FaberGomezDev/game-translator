@@ -11,9 +11,10 @@ pub struct Label {
     pub color: [u8; 3],
     pub cover: Option<[u8; 3]>,
     pub center: bool,
+    pub look: Look,
 }
 pub trait Measure {
-    fn measure(&mut self, s: &str, size: i32, width: i32) -> (i32, i32);
+    fn measure(&mut self, s: &str, size: i32, width: i32, look: &Look) -> (i32, i32);
 }
 fn fit(r: Region, b: Region) -> Option<Region> {
     if r.w > b.w || r.h > b.h {
@@ -49,8 +50,7 @@ pub fn arrange_stable(
     let p = cfg.profile();
     let mut lists: HashMap<u32, i32> = HashMap::new();
     let mut labels: Vec<Label> = vec![];
-    let pad = cfg.outline;
-    let sticky = p.mode == Mode::Full && p.full.placement == Placement::Auto;
+    let sticky = p.mode == Mode::Full;
     if sticky {
         for l in previous {
             if area.contains(l.rect)
@@ -96,8 +96,23 @@ pub fn arrange_stable(
             crate::source::monitor_of(a)
         };
         let [dx, dy] = z.offset;
-        let mut size = (z.size * cfg.scale / 100).max(8);
-        if p.mode == Mode::Full && z.placement == Placement::Auto {
+        // En pantalla completa, una zona marcada puede dar su estilo al texto que contiene.
+        let styled = (p.mode == Mode::Full && p.zone_styles)
+            .then(|| {
+                p.zones.iter().find(|z| {
+                    z.region(p.windowed()).is_some_and(|r| {
+                        let r = if p.windowed() { r.shift(area.x, area.y) } else { r };
+                        r.contains(Region { x: a.x + a.w / 2, y: a.y + a.h / 2, w: 1, h: 1 })
+                    })
+                })
+            })
+            .flatten();
+        let skin = styled.unwrap_or(z);
+        let look = skin.look;
+        let (lead, trail) = look.margins();
+        let pad = lead + trail;
+        let mut size = (skin.size * cfg.scale / 100).max(8);
+        if p.mode == Mode::Full && styled.is_none() && z.fit {
             size = size.min((a.h * 4 / 5).max(8) * cfg.scale / 100).max(8);
         }
         let center = matches!(z.placement, Placement::TopCenter | Placement::BottomCenter);
@@ -106,14 +121,15 @@ pub fn arrange_stable(
             original: a,
             text: s.into(),
             size,
-            color: z.color,
+            color: skin.color,
             cover,
             center,
+            look,
         };
         if !z.placement.follows_text() {
             let width = if center { b.w * 3 / 4 } else { b.w / 3 };
-            let (w, h) = font.measure(s, size, (width - 2 * pad).max(1));
-            let (w, h) = (w + 2 * pad, h + 2 * pad);
+            let (w, h) = font.measure(s, size, (width - pad).max(1), &look);
+            let (w, h) = (w + pad, h + pad);
             let step = lists.entry(z.id).or_default();
             let (x, y) = match z.placement {
                 Placement::TopCenter => ((b.w - w) / 2, 24 + *step),
@@ -145,7 +161,7 @@ pub fn arrange_stable(
             }
             continue;
         }
-        let auto = z.placement == Placement::Auto;
+        let auto = sticky || z.placement == Placement::Auto;
         let x = a.x + dx;
         let below = a.y + a.h + 2 + dy;
         let free = |r: Region, cover: bool| {
@@ -153,24 +169,36 @@ pub fn arrange_stable(
                 && !labels.iter().any(|l| r.intersects(l.rect))
                 && (!auto || clear(scene, r, a, cover))
         };
-        // Se intenta primero debajo. En una lista densa se reemplaza únicamente el original.
+        let first = match z.placement {
+            Placement::Above => 2,
+            Placement::Over => 1,
+            _ => 0,
+        };
+        let ordered = [first, 1];
+        // Se intenta primero el lugar elegido. En una lista densa se reemplaza únicamente el original.
         let positions: &[u8] = match z.placement {
             Placement::Auto
-                if sticky
-                    && previous
-                        .iter()
-                        .any(|l| l.original == a && l.cover.is_some()) =>
+                if sticky && previous
+                    .iter()
+                    .any(|l| l.original == a && l.cover.is_some()) =>
             {
-                &[1, 0]
+                if first == 2 { &[1, 2] } else { &[1, 0] }
             }
-            Placement::Auto if sticky => &[0, 1],
+            Placement::Below if sticky => &[0, 3],
+            Placement::Above if sticky => &[2, 4],
+            _ if sticky => &ordered,
             Placement::Auto => &[0, 1, 2],
             Placement::Over => &[1],
+            Placement::Above => &[2],
             _ => &[0],
         };
         'position: for &pos in positions {
             let max_width = (a.w * 3 / 2).max(b.w / 4).max(64).min(b.w);
-            let y = if pos == 1 { a.y + dy } else { below };
+            let y = match pos {
+                1 => a.y + dy,
+                2 | 4 => a.y - size - 2 + dy,
+                _ => below,
+            };
             let right = scene
                 .obstacles
                 .iter()
@@ -184,10 +212,12 @@ pub fn arrange_stable(
             } else {
                 b.w / 3
             };
-            let min_size = if auto { 8 } else { size };
+            let forced = pos >= 3;
+            let min_size = if forced { size.min((a.h * 4 / 5).max(9)) } else if auto { 8 } else { size };
+            let size = if forced { min_size } else { size };
             for n in (min_size..=size).rev() {
-                let (tw, th) = font.measure(s, n, (width - 2 * pad).max(1));
-                let (w, h) = (tw + 2 * pad, th + 2 * pad);
+                let (tw, th) = font.measure(s, n, (width - pad).max(1), &look);
+                let (w, h) = (tw + pad, th + pad);
                 let r = match pos {
                     1 => Region {
                         x,
@@ -196,7 +226,7 @@ pub fn arrange_stable(
                         h,
                     }
                     .union(a),
-                    2 => Region {
+                    2 | 4 => Region {
                         x,
                         y: a.y - h - 2 + dy,
                         w,
@@ -208,7 +238,16 @@ pub fn arrange_stable(
                 if auto && pos != 1 && r.intersects(a) {
                     continue;
                 }
-                if free(r, pos == 1) {
+                // Sin hueco libre se respeta igual el lugar elegido: nunca se tapa el original.
+                // Solo se evitan otras traducciones y las áreas excluidas.
+                let allowed = if forced {
+                    b.contains(r)
+                        && !labels.iter().any(|l| r.intersects(l.rect))
+                        && !scene.excluded.iter().any(|e| e.intersects(r))
+                } else {
+                    free(r, pos == 1)
+                };
+                if allowed {
                     labels.push(make(r, n, (pos == 1).then_some(item.line.bg)));
                     break 'position;
                 }
@@ -234,7 +273,7 @@ mod tests {
     use crate::{capture::Line, engine::Item};
     struct Mock;
     impl Measure for Mock {
-        fn measure(&mut self, s: &str, n: i32, w: i32) -> (i32, i32) {
+        fn measure(&mut self, s: &str, n: i32, w: i32, _: &Look) -> (i32, i32) {
             let len = s.len() as i32 * n / 2;
             (len.min(w), n * ((len + w - 1) / w))
         }
@@ -242,6 +281,7 @@ mod tests {
     fn sample(gap: i32) -> (Config, Scene) {
         let mut c = Config::default();
         c.profile_mut().mode = Mode::Full;
+        c.profile_mut().full.placement = Placement::Auto;
         let mut scene = Scene {
             area: Some(Region {
                 x: 0,
@@ -268,6 +308,63 @@ mod tests {
             });
         }
         (c, scene)
+    }
+    #[test]
+    fn above_and_free_size_respect_the_original() {
+        let (mut c, s) = sample(60);
+        let z = &mut c.profile_mut().full;
+        (z.placement, z.fit, z.size) = (Placement::Above, false, 24);
+        let labels = arrange(&s, &c, &mut Mock);
+        assert_eq!(labels.len(), 2);
+        for l in &labels {
+            assert!(l.cover.is_none() && l.rect.y + l.rect.h <= l.original.y);
+        }
+        // Con espacio suficiente, supera la altura del texto del juego.
+        assert_eq!(labels[1].size, 24);
+        // En una zona normal también queda arriba.
+        let mut z = Zone { id: 1, placement: Placement::Above, offset: [0, 0], ..Zone::default() };
+        z.look.shadow = 4;
+        let mut s = s;
+        s.items.iter_mut().for_each(|i| i.id = 1);
+        c.profile_mut().mode = Mode::Zones;
+        c.profile_mut().window = Some(WindowRef { title: "".into(), class: "".into() });
+        c.profile_mut().zones = vec![z];
+        let l = arrange(&s, &c, &mut Mock);
+        assert!(l.len() == 2 && l.iter().all(|l| l.rect.y + l.rect.h <= l.original.y));
+    }
+    /// «Debajo» y «Arriba» nunca tapan el original, ni siquiera en listas apretadas.
+    #[test]
+    fn chosen_side_never_covers_the_original() {
+        for placement in [Placement::Below, Placement::Above] {
+            for gap in 0..40 {
+                let (mut c, s) = sample(gap);
+                c.profile_mut().full.placement = placement;
+                let labels = arrange(&s, &c, &mut Mock);
+                assert!(!labels.is_empty());
+                for (i, l) in labels.iter().enumerate() {
+                    assert!(l.cover.is_none() && !l.rect.intersects(l.original), "{gap}");
+                    assert!(!labels[..i].iter().any(|a| a.rect.intersects(l.rect)));
+                }
+            }
+        }
+        let (mut c, s) = sample(20);
+        c.profile_mut().full.placement = Placement::Over;
+        let labels = arrange(&s, &c, &mut Mock);
+        assert!(labels.len() == 2 && labels.iter().all(|l| l.cover.is_some()));
+    }
+    #[test]
+    fn marked_zones_lend_their_style_in_full_mode() {
+        let (mut c, s) = sample(60);
+        let p = c.profile_mut();
+        p.zones[2].screen = Some(Region { x: 0, y: 100, w: 300, h: 60 });
+        p.zones[2].size = 26;
+        p.zones[2].color = [1, 2, 3];
+        p.zones[2].look.weight = Weight::Black;
+        assert!(arrange(&s, &c, &mut Mock).iter().all(|l| l.color != [1, 2, 3]));
+        c.profile_mut().zone_styles = true;
+        let l = arrange(&s, &c, &mut Mock);
+        assert_eq!((l[0].color, l[0].size), ([255, 224, 112], 13));
+        assert_eq!((l[1].color, l[1].size, l[1].look.weight), ([1, 2, 3], 26, Weight::Black));
     }
     #[test]
     fn fits_gap_before_covering() {

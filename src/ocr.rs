@@ -4,13 +4,18 @@ use crate::{
     config::{ColorFilter, Region},
 };
 use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    System::{SystemInformation::GetSystemDirectoryW, Threading::*},
+    Storage::FileSystem::{ReadFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND},
+    System::{Pipes::*, SystemInformation::GetSystemDirectoryW, Threading::*},
     UI::{Shell::*, WindowsAndMessaging::SW_HIDE},
 };
 
@@ -86,7 +91,6 @@ pub fn validate(tag: &str) -> Result<(), String> {
         let engine = capture::engine(tag)?;
         let (w, h) = (420, 80);
         let mut dib = Dib::new(w, h)?;
-        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
         unsafe {
             let font = CreateFontW(-34, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, wide("Segoe UI").as_ptr());
             let old = SelectObject(dib.dc(), font);
@@ -118,20 +122,114 @@ fn explain(code: u32) -> String {
     }
 }
 
-/// Descarga e instala el lector con el instalador de Windows. Windows pide permiso de
-/// administrador. Bloquea: hay que llamarlo desde otro hilo.
-pub fn install(tag: &str) -> Result<(), String> {
-    // Solo códigos de la lista propia: nada externo llega a la orden con permisos.
-    let tag = PACKS.iter().find(|p| p.0 == tag).ok_or("Ese idioma no se puede instalar desde aquí.")?.0;
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stage {
+    Permission,
+    Installing,
+    Verifying,
+}
+/// Avance de la instalación, compartido entre el hilo que espera a Windows y la interfaz.
+pub struct Progress {
+    state: Mutex<(Stage, Option<u8>, Instant)>,
+    stop: AtomicBool,
+}
+impl Progress {
+    pub fn new() -> Self {
+        Self { state: Mutex::new((Stage::Permission, None, Instant::now())), stop: AtomicBool::new(false) }
+    }
+    /// Etapa, porcentaje informado por Windows (si lo hay) y tiempo sin novedades.
+    pub fn get(&self) -> (Stage, Option<u8>, Duration) {
+        let s = self.state.lock().unwrap();
+        (s.0, s.1, s.2.elapsed())
+    }
+    pub fn stage(&self, stage: Stage) {
+        let mut s = self.state.lock().unwrap();
+        (s.0, s.2) = (stage, Instant::now());
+    }
+    pub fn percent(&self, value: u8) {
+        let mut s = self.state.lock().unwrap();
+        // Cada mensaje es una novedad, pero la barra nunca retrocede.
+        (s.1, s.2) = (Some(value.min(100).max(s.1.unwrap_or(0))), Instant::now());
+    }
+    /// Deja de esperar. Windows sigue por su cuenta: no se interrumpe a medias.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Canal local por el que el instalador con permisos envía el porcentaje, un byte por cambio.
+struct Pipe(HANDLE, String);
+impl Pipe {
+    fn new() -> Option<Self> {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_nanos();
+        let name = format!("GameTranslator-{}-{stamp}", std::process::id());
+        let path = wide(&format!("\\\\.\\pipe\\{name}"));
+        let h = unsafe {
+            CreateNamedPipeW(
+                path.as_ptr(),
+                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                0,
+                256,
+                0,
+                std::ptr::null(),
+            )
+        };
+        (h != INVALID_HANDLE_VALUE).then_some(Self(h, name))
+    }
+    /// Último porcentaje recibido, sin bloquear.
+    fn last(&self) -> Option<u8> {
+        let (mut ready, mut buf, mut n) = (0, [0u8; 256], 0);
+        unsafe {
+            if PeekNamedPipe(self.0, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut ready, std::ptr::null_mut()) == 0 || ready == 0 {
+                return None;
+            }
+            ReadFile(self.0, buf.as_mut_ptr(), ready.min(256), &mut n, std::ptr::null_mut());
+        }
+        buf[..n as usize].last().copied()
+    }
+}
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Orden para PowerShell. `add` prepara `$ps`; el resto envía el avance y devuelve el código.
+/// Si el canal falla, la instalación continúa sin porcentaje.
+fn script(add: &str, pipe: &str) -> String {
+    format!(
+        "$c = $null; try {{ $c = New-Object IO.Pipes.NamedPipeClientStream('.', '{pipe}', 'Out'); $c.Connect(3000) }} catch {{ $c = $null }}; \
+         $ps = [PowerShell]::Create(); {add}; \
+         try {{ $h = $ps.BeginInvoke(); $old = -1; $p = $ps.Streams.Progress; \
+         do {{ $end = $h.AsyncWaitHandle.WaitOne(300); \
+         if ($p.Count) {{ $n = $p[$p.Count - 1].PercentComplete; \
+         if ($n -ge 0 -and $n -ne $old) {{ $old = $n; if ($c) {{ try {{ $c.WriteByte([byte][Math]::Min($n, 100)); $c.Flush() }} catch {{ $c = $null }} }} }} }} \
+         }} until ($end); \
+         $r = $ps.EndInvoke($h); \
+         if ($ps.Streams.Error.Count) {{ throw $ps.Streams.Error[0].Exception }}; \
+         if ($r.Count -and $r[0].RestartNeeded) {{ exit 3010 }}; exit 0 }} \
+         catch {{ $e = $_.Exception; while ($e.InnerException) {{ $e = $e.InnerException }}; exit $e.HResult }}"
+    )
+}
+
+/// Ejecuta PowerShell oculto y sigue su avance. `None` si la persona dejó de esperar.
+fn run(verb: &str, add: &str, progress: &Progress) -> Result<Option<u32>, String> {
+    let pipe = Pipe::new();
     let mut buf = [0u16; 260];
     let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), 260) } as usize;
     let exe = wide(&format!("{}\\WindowsPowerShell\\v1.0\\powershell.exe", String::from_utf16_lossy(&buf[..n.min(260)])));
     let args = wide(&format!(
-        "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"try {{ $r = Add-WindowsCapability -Online -Name 'Language.OCR~~~{tag}~0.0.1.0' -ErrorAction Stop; if ($r.RestartNeeded) {{ exit 3010 }}; exit 0 }} catch {{ exit $_.Exception.HResult }}\""
+        "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{}\"",
+        script(add, pipe.as_ref().map_or("", |p| &p.1))
     ));
-    let verb = wide("runas");
-    let code = unsafe {
+    let verb = wide(verb);
+    unsafe {
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
         info.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -149,17 +247,43 @@ pub fn install(tag: &str) -> Result<(), String> {
         if info.hProcess.is_null() {
             return Err("No se pudo seguir la instalación. Pulsa «Comprobar» en unos minutos.".into());
         }
-        WaitForSingleObject(info.hProcess, INFINITE);
-        let mut code = 1;
-        GetExitCodeProcess(info.hProcess, &mut code);
+        progress.stage(Stage::Installing);
+        let code = loop {
+            let wait = WaitForSingleObject(info.hProcess, 250);
+            if let Some(v) = pipe.as_ref().and_then(Pipe::last) {
+                progress.percent(v);
+            }
+            if wait != WAIT_TIMEOUT {
+                let mut code = 1;
+                GetExitCodeProcess(info.hProcess, &mut code);
+                break Some(code);
+            }
+            if progress.stop.load(Ordering::Relaxed) {
+                break None;
+            }
+        };
         CloseHandle(info.hProcess);
-        code
+        Ok(code)
+    }
+}
+
+/// Descarga e instala el lector con el instalador de Windows. Windows pide permiso de
+/// administrador. Bloquea: hay que llamarlo desde otro hilo.
+pub fn install(tag: &str, progress: &Progress) -> Result<(), String> {
+    // Solo códigos de la lista propia: nada externo llega a la orden con permisos.
+    let tag = PACKS.iter().find(|p| p.0 == tag).ok_or("Ese idioma no se puede instalar desde aquí.")?.0;
+    let add = format!(
+        "[void]$ps.AddCommand('Add-WindowsCapability').AddParameter('Online').AddParameter('Name', 'Language.OCR~~~{tag}~0.0.1.0')"
+    );
+    let Some(code) = run("runas", &add, progress)? else {
+        return Err("Dejaste de esperar, pero Windows puede seguir instalándolo. Pulsa «Comprobar» en unos minutos.".into());
     };
     match code {
         0 => {}
         3010 => return Err("Instalado. Reinicia Windows para terminar.".into()),
         c => return Err(explain(c)),
     }
+    progress.stage(Stage::Verifying);
     // Windows puede tardar unos segundos en ofrecer el lector nuevo.
     let limit = Instant::now() + Duration::from_secs(12);
     loop {
@@ -175,7 +299,6 @@ pub fn install(tag: &str) -> Result<(), String> {
 
 /// Página de idiomas de Windows, por si la instalación directa no es posible.
 pub fn open_settings() {
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     unsafe {
         ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide("ms-settings:regionlanguage").as_ptr(), std::ptr::null(), std::ptr::null(), 1);
     }
@@ -216,8 +339,59 @@ mod tests {
     }
     #[test]
     fn refuses_unknown_language() {
-        assert!(install("en-US'; calc; '").is_err());
+        assert!(install("en-US'; calc; '", &Progress::new()).is_err());
         assert!(explain(0x8007_2EE7).contains("internet"));
+    }
+    /// PowerShell y canal reales, con una orden simulada: no instala nada ni pide permisos.
+    #[test]
+    fn follows_progress_and_exit_codes() {
+        let demo = |body: &str| format!("[void]$ps.AddScript({{ {body} }})");
+        let bar = "Write-Progress -Activity a -PercentComplete";
+        thread::scope(|t| {
+            t.spawn(|| {
+                let p = Progress::new();
+                assert_eq!(p.get().1, None);
+                let add = demo(&format!("{bar} 35; Start-Sleep 2; {bar} 80; Start-Sleep 2"));
+                let seen = Mutex::new(vec![]);
+                thread::scope(|t| {
+                    let job = t.spawn(|| run("open", &add, &p));
+                    while !job.is_finished() {
+                        if let (_, Some(v), _) = p.get() {
+                            let mut s = seen.lock().unwrap();
+                            if s.last() != Some(&v) {
+                                s.push(v);
+                            }
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    assert_eq!(job.join().unwrap(), Ok(Some(0)));
+                });
+                assert_eq!(*seen.lock().unwrap(), [35, 80]);
+                assert_eq!(p.get().0, Stage::Installing);
+            });
+            t.spawn(|| {
+                let add = demo("throw (New-Object Runtime.InteropServices.COMException('x', -2147012889))");
+                assert_eq!(run("open", &add, &Progress::new()), Ok(Some(0x8007_2EE7)));
+            });
+            t.spawn(|| {
+                let add = demo("New-Object psobject -Property @{RestartNeeded=$true}");
+                assert_eq!(run("open", &add, &Progress::new()), Ok(Some(3010)));
+            });
+            t.spawn(|| {
+                let p = Progress::new();
+                p.stop();
+                assert_eq!(run("open", &demo("Start-Sleep 3"), &p), Ok(None));
+            });
+        });
+    }
+    #[test]
+    fn progress_never_goes_back() {
+        let p = Progress::new();
+        p.percent(60);
+        p.percent(20);
+        assert_eq!(p.get().1, Some(60));
+        p.percent(250);
+        assert_eq!(p.get().1, Some(100));
     }
     #[test]
     fn validates_real_readers() {

@@ -20,7 +20,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use selector::Edit;
 use shell::Action;
 use std::{
-    sync::mpsc,
+    sync::{mpsc, Arc},
     thread,
     time::{Duration, Instant},
 };
@@ -40,6 +40,13 @@ enum Event {
     Ocr(bool, Result<(), String>, Vec<(String, String)>),
     Selected(Box<Result<Option<Profile>, String>>),
 }
+/// Instalación (`install`) o comprobación de un lector en curso.
+struct OcrJob {
+    tag: String,
+    since: Instant,
+    install: bool,
+    progress: Arc<ocr::Progress>,
+}
 struct App {
     cfg: Config,
     saved: Config,
@@ -52,8 +59,10 @@ struct App {
     windows: Vec<source::Window>,
     languages: Vec<(String, String)>,
     /// Idioma que se está instalando o comprobando y desde cuándo.
-    ocr_job: Option<(String, Instant, bool)>,
+    ocr_job: Option<OcrJob>,
     ocr_note: String,
+    /// Última vista previa dibujada y el estilo al que corresponde.
+    sample: Option<((Zone, i32, i32), egui::TextureHandle)>,
     key: String,
     draft: String,
     notice: String,
@@ -101,10 +110,7 @@ impl App {
         if cfg.always_on_top {
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
         }
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(shell.hwnd, 0x11);
-        }
-        Ok(Self {
+        let app = Self {
             saved: cfg.clone(),
             cfg,
             dirty,
@@ -117,6 +123,7 @@ impl App {
             languages: capture::languages(),
             ocr_job: None,
             ocr_note: String::new(),
+            sample: None,
             draft: key.clone(),
             key,
             notice,
@@ -131,7 +138,9 @@ impl App {
             startup: shell::startup(None).unwrap_or(false),
             tx,
             events,
-        })
+        };
+        app.update_capturable();
+        Ok(app)
     }
     fn save(&mut self) {
         if self.dirty.take().is_some() {
@@ -221,6 +230,16 @@ impl App {
             }
         }
     }
+    /// La capa y este panel salen en capturas solo si no pueden leerse a sí mismos.
+    fn update_capturable(&self) {
+        let yes = self.cfg.shows_in_captures();
+        self.overlay.capturable(yes);
+        if !self.shell.hwnd.is_null() {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(self.shell.hwnd, if yes { 0 } else { 0x11 });
+            }
+        }
+    }
     fn redraw(&mut self) {
         if self.hidden || self.selecting {
             self.overlay.hide();
@@ -272,12 +291,13 @@ impl App {
             return;
         }
         let tag = self.cfg.profile().source_lang.clone();
-        self.ocr_job = Some((tag.clone(), Instant::now(), install));
+        let progress = Arc::new(ocr::Progress::new());
+        self.ocr_job = Some(OcrJob { tag: tag.clone(), since: Instant::now(), install, progress: progress.clone() });
         self.ocr_note.clear();
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         thread::spawn(move || {
             let result = if install {
-                ocr::install(&tag)
+                ocr::install(&tag, &progress)
             } else {
                 match ocr::resolve(&tag, &capture::languages()) {
                     Some(found) => ocr::validate(&found),
@@ -320,7 +340,7 @@ impl App {
                     self.redraw();
                 }
                 Event::Ocr(installed, result, languages) => {
-                    let tag = self.ocr_job.take().map_or(String::new(), |j| j.0);
+                    let tag = self.ocr_job.take().map_or(String::new(), |j| j.tag);
                     self.languages = languages;
                     let name = ocr::name(&tag, &self.languages);
                     self.ocr_note = match result {
@@ -445,6 +465,9 @@ impl eframe::App for App {
                     egui::WindowLevel::Normal
                 }));
             }
+            if self.cfg.shows_in_captures() != self.saved.shows_in_captures() {
+                self.update_capturable();
+            }
             let (p, old) = (self.cfg.profile(), self.saved.profile());
             if p.mode == Mode::Full
                 && (p.active_masks() != old.active_masks()
@@ -498,7 +521,7 @@ fn main() -> eframe::Result<()> {
             eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap(),
         );
     eframe::run_native(
-        "Game Translator  ·  0.12.0",
+        concat!("Game Translator  ·  ", env!("CARGO_PKG_VERSION")),
         eframe::NativeOptions {
             viewport,
             ..Default::default()

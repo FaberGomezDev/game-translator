@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "game-translator"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "eframe",
  "raw-window-handle",

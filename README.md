@@ -7,7 +7,7 @@ Lee el texto de la pantalla y muestra la traducción junto al original, sin modi
 
 ![Windows 10 y 11](https://img.shields.io/badge/Windows-10%20%7C%2011-1f6feb)
 ![Hecho en Rust](https://img.shields.io/badge/Rust-2021-b7410e)
-![Versión 0.12.0](https://img.shields.io/badge/versi%C3%B3n-0.12.0-ffca46)
+![Versión 0.12.1](https://img.shields.io/badge/versi%C3%B3n-0.12.1-ffca46)
 ![Traducción con DeepL](https://img.shields.io/badge/traducci%C3%B3n-DeepL%20API-0f2b46)
 
 [**Descargar**](../../releases/latest) · [Empezar](#empezar-paso-a-paso) · [Clave gratis de DeepL](#1-consigue-tu-clave-gratis-de-deepl) · [Problemas comunes](#problemas-comunes) · [English](README.en.md)
@@ -75,9 +75,11 @@ En **Idioma y DeepL**, pega la clave y pulsa **Guardar clave**. Con **Probar y c
 
 En **Idioma y DeepL**, elige el idioma en que está el juego y al que quieres traducir. La misma clave de DeepL sirve para todos.
 
-Si dice **falta instalarlo**, pulsa **Instalar lector** y acepta el permiso de Windows. La descarga puede tardar varios minutos. Al terminar, el programa hace una lectura de prueba. Puedes repetirla cuando quieras con **Comprobar**.
+Si dice **falta instalarlo**, pulsa **Instalar lector** y acepta el permiso de Windows. Verás la etapa, el tiempo y el porcentaje que informe Windows. Puede tardar varios minutos; si pasan tres sin novedades, el programa te avisa. Al terminar, el programa hace una lectura de prueba. Puedes repetirla cuando quieras con **Comprobar**.
 
 <div align="center"><img src="docs/ocr.png" alt="Aviso de lector pendiente con el botón para instalarlo" width="70%"></div>
+
+<div align="center"><img src="docs/instalando.png" alt="Barra de progreso durante la instalación del lector" width="70%"></div>
 
 ### 5. Elige qué traducir
 
@@ -104,9 +106,13 @@ Puedes cambiarlos en **Atajos**.
 
 ## Ajustar las traducciones
 
+- **Debajo o tapando el original:** elígelo con un interruptor, en **Inicio** si traduces toda la pantalla o en **Apariencia** si usas zonas.
+- **Estilo de cada zona:** en **Apariencia** cambias tamaño, color, negrita, cursiva, alineación, contorno, sombra y fondo, con vista previa. En **Toda la pantalla** también puedes usar el estilo de cada zona en su parte de la pantalla.
 - **Mover:** en **Zonas**, pulsa **Mover en pantalla**, arrastra el ejemplo y usa la rueda para el tamaño. Intro guarda y Esc cancela.
-- **Tamaño general, contorno y fondo:** en **Apariencia**.
+- **Capturas y videos:** para que la traducción salga en ellos, activa **Mostrar la traducción en capturas y videos** en **General**. Necesita que la fuente sea la ventana del juego.
 - **Frases que no quieres traducir:** en **Idioma y DeepL**, una por línea.
+
+<div align="center"><img src="docs/apariencia.png" alt="Estilo de cada zona con vista previa" width="70%"></div>
 
 ## Privacidad
 

@@ -48,6 +48,7 @@ pub enum Placement {
     Below,
     /// Debajo; si ahí taparía otro texto, encima del original.
     Auto,
+    Above,
     Over,
     TopCenter,
     BottomCenter,
@@ -55,8 +56,9 @@ pub enum Placement {
     RightList,
 }
 impl Placement {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Below,
+        Self::Above,
         Self::Auto,
         Self::Over,
         Self::TopCenter,
@@ -67,10 +69,11 @@ impl Placement {
     pub fn label(self) -> &'static str {
         match self {
             Self::Below => "Debajo del texto original",
-            Self::Auto => "Debajo, o encima si no cabe",
-            Self::Over => "Encima, tapando el original",
-            Self::TopCenter => "Arriba, centrada",
-            Self::BottomCenter => "Abajo, centrada",
+            Self::Above => "Arriba del texto original",
+            Self::Auto => "Debajo, o tapándolo si no cabe",
+            Self::Over => "Tapando el texto original",
+            Self::TopCenter => "Arriba de la pantalla, centrada",
+            Self::BottomCenter => "Abajo de la pantalla, centrada",
             Self::LeftList => "Lista a la izquierda",
             Self::RightList => "Lista a la derecha",
         }
@@ -79,13 +82,104 @@ impl Placement {
     pub fn default_offset(self) -> [i32; 2] {
         if matches!(self, Self::Below | Self::Auto) {
             [0, -8]
+        } else if self == Self::Above {
+            [0, 4]
         } else {
             [0, 0]
         }
     }
     /// La traducción acompaña a cada línea, en vez de ir a un sitio fijo.
     pub fn follows_text(self) -> bool {
-        matches!(self, Self::Below | Self::Auto | Self::Over)
+        matches!(self, Self::Below | Self::Auto | Self::Above | Self::Over)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Weight {
+    Normal,
+    Semi,
+    Bold,
+    Black,
+}
+impl Weight {
+    pub const ALL: [Self; 4] = [Self::Normal, Self::Semi, Self::Bold, Self::Black];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Semi => "Seminegrita",
+            Self::Bold => "Negrita",
+            Self::Black => "Extra negrita",
+        }
+    }
+    /// GDI solo agrupa normal y negrita en «Segoe UI»; las demás son familias aparte.
+    pub fn font(self) -> (&'static str, i32) {
+        match self {
+            Self::Normal => ("Segoe UI", 400),
+            Self::Semi => ("Segoe UI Semibold", 600),
+            Self::Bold => ("Segoe UI", 700),
+            Self::Black => ("Segoe UI Black", 900),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Align {
+    Auto,
+    Left,
+    Center,
+    Right,
+}
+impl Align {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Left, Self::Center, Self::Right];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Según la posición",
+            Self::Left => "A la izquierda",
+            Self::Center => "Al centro",
+            Self::Right => "A la derecha",
+        }
+    }
+}
+/// Aspecto de las letras de una zona, aparte de su tamaño y color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub weight: Weight,
+    pub italic: bool,
+    pub align: Align,
+    pub outline: i32,
+    pub outline_color: [u8; 3],
+    /// Distancia de la sombra, en píxeles. 0 la quita.
+    pub shadow: i32,
+    /// Opacidad del fondo, en porcentaje. 0 lo quita.
+    pub backdrop: i32,
+    pub backdrop_color: [u8; 3],
+}
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            weight: Weight::Semi,
+            italic: false,
+            align: Align::Auto,
+            outline: 1,
+            outline_color: [0; 3],
+            shadow: 0,
+            backdrop: 0,
+            backdrop_color: [0; 3],
+        }
+    }
+}
+impl Look {
+    pub const OUTLINE: i32 = 5;
+    pub const SHADOW: i32 = 8;
+    /// Margen antes y después del texto para que quepan contorno, sombra y fondo.
+    pub fn margins(&self) -> (i32, i32) {
+        let lead = self.outline + if self.backdrop > 0 { 4 } else { 0 };
+        (lead, lead + self.shadow)
+    }
+    fn repair(&mut self) {
+        self.outline = self.outline.clamp(0, Self::OUTLINE);
+        self.shadow = self.shadow.clamp(0, Self::SHADOW);
+        self.backdrop = self.backdrop.clamp(0, 100);
     }
 }
 
@@ -116,6 +210,9 @@ pub struct Zone {
     pub offset: [i32; 2],
     pub size: i32,
     pub color: [u8; 3],
+    pub look: Look,
+    /// En pantalla completa, limita la letra al tamaño del texto del juego.
+    pub fit: bool,
     pub filter: ColorFilter,
     pub interval_ms: u32,
     /// Exige dos lecturas iguales antes de traducir: gasta menos cuota de DeepL.
@@ -139,6 +236,8 @@ impl Default for Zone {
             offset: Placement::Below.default_offset(),
             size: 14,
             color: [255, 255, 255],
+            look: Look::default(),
+            fit: true,
             filter: ColorFilter::Any,
             interval_ms: 300,
             wait_stable: true,
@@ -181,7 +280,7 @@ impl Zone {
         Self {
             id: FULL_ID,
             name: "Toda la pantalla".into(),
-            placement: Placement::Auto,
+            placement: Placement::Below,
             offset: [0, 0],
             size: 13,
             color: [255, 224, 112],
@@ -189,6 +288,16 @@ impl Zone {
             interval_ms: 400,
             merge: false,
             ..Self::default()
+        }
+    }
+    /// Valores de fábrica que corresponden a esta zona.
+    pub fn factory(&self) -> Self {
+        match self.name.as_str() {
+            _ if self.id == FULL_ID => Self::full_screen(),
+            "Narración" => Self::narration(),
+            "Decisiones" => Self::decisions(),
+            "Misiones" => Self::missions(),
+            _ => Self::default(),
         }
     }
     pub fn region(&self, windowed: bool) -> Option<Region> {
@@ -232,6 +341,8 @@ pub struct Profile {
     pub window: Option<WindowRef>,
     pub zones: Vec<Zone>,
     pub full: Zone,
+    /// En pantalla completa, el texto dentro de una zona marcada usa el estilo de esa zona.
+    pub zone_styles: bool,
     pub exclude_screen: Vec<Region>,
     pub exclude_window: Vec<Region>,
     pub exclusions_active: bool,
@@ -251,6 +362,7 @@ impl Default for Profile {
             window: None,
             zones,
             full: Zone::full_screen(),
+            zone_styles: false,
             exclude_screen: Vec::new(),
             exclude_window: Vec::new(),
             exclusions_active: true,
@@ -334,11 +446,16 @@ pub struct Config {
     pub target_lang: String,
     /// Tamaño general de las traducciones, en porcentaje sobre el de cada zona.
     pub scale: i32,
-    pub outline: i32,
-    /// Opacidad del fondo tras el texto, en porcentaje.
-    pub backdrop: i32,
+    /// Hasta la 0.12.0 eran comunes a todas las zonas. Solo se leen para copiarlos a cada una.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<i32>,
     pub only_foreground: bool,
     pub always_on_top: bool,
+    /// La traducción sale en capturas y videos. Solo si se lee la ventana del juego:
+    /// al leer la pantalla, el programa se leería a sí mismo.
+    pub capturable: bool,
     pub on_close: OnClose,
     pub hotkey_toggle: String,
     pub hotkey_hide: String,
@@ -351,10 +468,11 @@ impl Default for Config {
             active: 0,
             target_lang: "ES".into(),
             scale: 100,
-            outline: 1,
-            backdrop: 0,
+            outline: None,
+            backdrop: None,
             only_foreground: true,
             always_on_top: false,
+            capturable: false,
             on_close: OnClose::Ask,
             hotkey_toggle: "Ctrl + Alt + T".into(),
             hotkey_hide: "Ctrl + Alt + H".into(),
@@ -366,6 +484,9 @@ impl Config {
     pub fn profile(&self) -> &Profile {
         &self.profiles[self.active]
     }
+    pub fn shows_in_captures(&self) -> bool {
+        self.capturable && self.profile().windowed()
+    }
     pub fn profile_mut(&mut self) -> &mut Profile {
         &mut self.profiles[self.active]
     }
@@ -376,10 +497,13 @@ impl Config {
         }
         self.active = self.active.min(self.profiles.len() - 1);
         self.scale = self.scale.clamp(50, 200);
-        self.outline = self.outline.clamp(0, 3);
-        self.backdrop = self.backdrop.clamp(0, 100);
+        let (outline, backdrop) = (self.outline.take(), self.backdrop.take());
         for p in &mut self.profiles {
             p.full.id = FULL_ID;
+            // Hasta la 0.12.0 el programa decidía cuándo tapar; ahora lo elige la persona.
+            if !p.full.placement.follows_text() || p.full.placement == Placement::Auto {
+                p.full.placement = Placement::Below;
+            }
             for (idx, z) in p.zones.iter_mut().enumerate() {
                 z.id = idx as u32 + 1;
             }
@@ -390,6 +514,9 @@ impl Config {
                 z.screen = z.screen.filter(|r| r.valid());
                 z.window = z.window.filter(|r| r.valid());
                 z.offset = z.offset.map(|x| x.clamp(-32000, 32000));
+                z.look.outline = outline.unwrap_or(z.look.outline);
+                z.look.backdrop = backdrop.unwrap_or(z.look.backdrop);
+                z.look.repair();
                 z.size = z.size.clamp(SIZE.0, SIZE.1);
                 z.interval_ms = z.interval_ms.clamp(200, 5000);
             }
@@ -580,6 +707,15 @@ mod tests {
         std::fs::write(d.join(CONFIG_FILE), r#"{"target_lang":"FR"}"#).unwrap();
         let c = load().0;
         assert_eq!((c.target_lang.as_str(), c.profile().zones.len()), ("FR", 3));
+
+        // El contorno y el fondo comunes de la 0.12.0 pasan a cada zona, una sola vez.
+        std::fs::write(d.join(CONFIG_FILE), r#"{"outline":3,"backdrop":40}"#).unwrap();
+        let mut c = load().0;
+        assert!(c.profile().zones.iter().all(|z| (z.look.outline, z.look.backdrop) == (3, 40)));
+        c.profile_mut().zones[1].look.outline = 0;
+        c.profile_mut().zones[1].look.weight = Weight::Black;
+        save(&c).unwrap();
+        assert_eq!(load().0, c);
 
         // Archivo dañado: se aparta y se avisa.
         std::fs::write(d.join(CONFIG_FILE), "{{{").unwrap();
